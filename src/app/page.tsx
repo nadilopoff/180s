@@ -148,7 +148,12 @@ export default function HomePage() {
   // Voz y transcripción
   const [speechLang, setSpeechLang] = useState<"es-ES" | "en-US">("es-ES");
   const [speechSupported, setSpeechSupported] = useState(true);
+  const [micPermission, setMicPermission] = useState<
+    "checking" | "granted" | "prompt" | "denied" | "unsupported"
+  >("checking");
   const [micActive, setMicActive] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+  const [isTranscribingAudio, setIsTranscribingAudio] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
   const [transcript, setTranscript] = useState("");
   const [interimTranscript, setInterimTranscript] = useState("");
@@ -169,6 +174,12 @@ export default function HomePage() {
   const startedAtRef = useRef<number | null>(null);
   const timerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const speechFatalErrorRef = useRef(false);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const meterAudioCtxRef = useRef<AudioContext | null>(null);
+  const meterRafRef = useRef<number | null>(null);
   const baseTranscriptRef = useRef("");
   const finalSpeechRef = useRef("");
   const transcriptRef = useRef("");
@@ -231,6 +242,108 @@ export default function HomePage() {
     },
     []
   );
+
+  // Solicitar permiso de micrófono (al ingresar o con 1 clic)
+  const requestMicPermission = useCallback(async (): Promise<boolean> => {
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices ||
+      !navigator.mediaDevices.getUserMedia
+    ) {
+      setMicPermission("unsupported");
+      setMicError(
+        "Este navegador no expone micrófono (verifica abrir por HTTPS o localhost)."
+      );
+      return false;
+    }
+
+    try {
+      const probeStream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+      });
+      // Soltar tracks de inmediato hasta que el usuario inicie el intento
+      probeStream.getTracks().forEach((track) => track.stop());
+      setMicPermission("granted");
+      setMicError(null);
+      return true;
+    } catch (err) {
+      const name =
+        err instanceof Error ? err.name : "";
+      if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+        setMicPermission("denied");
+        setMicError(
+          "Permiso de micrófono bloqueado. Haz clic en el candado/ajustes junto a la URL, permite el micrófono y recarga."
+        );
+      } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+        setMicPermission("unsupported");
+        setMicError(
+          "No se detectó ningún micrófono conectado en este dispositivo."
+        );
+      } else {
+        setMicPermission("prompt");
+      }
+      return false;
+    }
+  }, []);
+
+  // Solicitar permiso proactivamente al ingresar a la página
+  useEffect(() => {
+    let active = true;
+    let permStatus: PermissionStatus | null = null;
+
+    async function checkAndPromptMic() {
+      if (
+        typeof navigator === "undefined" ||
+        !navigator.mediaDevices ||
+        !navigator.mediaDevices.getUserMedia
+      ) {
+        if (active) setMicPermission("unsupported");
+        return;
+      }
+
+      if (navigator.permissions && navigator.permissions.query) {
+        try {
+          permStatus = await navigator.permissions.query({
+            name: "microphone" as PermissionName,
+          });
+          if (!active) return;
+
+          const syncState = () => {
+            if (!active || !permStatus) return;
+            if (permStatus.state === "granted") {
+              setMicPermission("granted");
+              setMicError(null);
+            } else if (permStatus.state === "denied") {
+              setMicPermission("denied");
+            } else {
+              setMicPermission("prompt");
+            }
+          };
+
+          syncState();
+          permStatus.onchange = syncState;
+
+          if (permStatus.state === "prompt") {
+            void requestMicPermission();
+          }
+          return;
+        } catch {
+          // Safari/Firefox pueden no soportar permissions.query('microphone')
+        }
+      }
+
+      void requestMicPermission();
+    }
+
+    void checkAndPromptMic();
+
+    return () => {
+      active = false;
+      if (permStatus) {
+        permStatus.onchange = null;
+      }
+    };
+  }, [requestMicPermission]);
 
   // Crear sesión en Supabase
   const createSupabaseSession = useCallback(
@@ -389,12 +502,161 @@ export default function HomePage() {
     };
   }, []);
 
+  // Detener medidor de volumen y stream de audio
+  const stopAudioCapture = useCallback(async (): Promise<Blob | null> => {
+    if (meterRafRef.current !== null) {
+      cancelAnimationFrame(meterRafRef.current);
+      meterRafRef.current = null;
+    }
+    setMicLevel(0);
+
+    if (meterAudioCtxRef.current) {
+      try {
+        void meterAudioCtxRef.current.close();
+      } catch {
+        // ignore
+      }
+      meterAudioCtxRef.current = null;
+    }
+
+    const recorder = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+
+    let recordedBlob: Blob | null = null;
+    if (recorder && recorder.state !== "inactive") {
+      recordedBlob = await new Promise<Blob | null>((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          const chunks = audioChunksRef.current;
+          const mime = recorder.mimeType || "audio/webm";
+          resolve(chunks.length > 0 ? new Blob(chunks, { type: mime }) : null);
+        };
+        const safetyTimer = setTimeout(finish, 600);
+        recorder.onstop = () => {
+          clearTimeout(safetyTimer);
+          finish();
+        };
+        try {
+          recorder.stop();
+        } catch {
+          clearTimeout(safetyTimer);
+          finish();
+        }
+      });
+    } else if (audioChunksRef.current.length > 0) {
+      recordedBlob = new Blob(audioChunksRef.current, { type: "audio/webm" });
+    }
+
+    audioChunksRef.current = [];
+
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+
+    return recordedBlob;
+  }, []);
+
+  // Iniciar grabación real de audio + medidor de volumen en vivo
+  const startAudioCapture = useCallback(async () => {
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices ||
+      !navigator.mediaDevices.getUserMedia
+    ) {
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      setMicPermission("granted");
+      audioChunksRef.current = [];
+
+      // 1. Medidor de nivel de audio en vivo (prueba visual de que el mic capta voz)
+      try {
+        const Ctx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext })
+            .webkitAudioContext;
+        if (Ctx) {
+          const ctx = new Ctx();
+          meterAudioCtxRef.current = ctx;
+          const source = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 256;
+          source.connect(analyser);
+          const dataArray = new Uint8Array(analyser.frequencyBinCount);
+
+          const tick = () => {
+            if (!isRunningRef.current || !meterAudioCtxRef.current) {
+              setMicLevel(0);
+              return;
+            }
+            analyser.getByteFrequencyData(dataArray);
+            let sum = 0;
+            for (let i = 0; i < dataArray.length; i++) {
+              sum += dataArray[i];
+            }
+            const avg = sum / dataArray.length;
+            setMicLevel(Math.min(100, Math.round(avg * 1.9)));
+            meterRafRef.current = requestAnimationFrame(tick);
+          };
+          meterRafRef.current = requestAnimationFrame(tick);
+        }
+      } catch {
+        // Medidor visual opcional
+      }
+
+      // 2. MediaRecorder en paralelo para respaldo universal con Groq Whisper
+      if (typeof MediaRecorder !== "undefined") {
+        const preferredTypes = [
+          "audio/webm;codecs=opus",
+          "audio/webm",
+          "audio/mp4",
+        ];
+        const mimeType = preferredTypes.find((t) =>
+          MediaRecorder.isTypeSupported(t)
+        );
+        const recorder = mimeType
+          ? new MediaRecorder(stream, { mimeType })
+          : new MediaRecorder(stream);
+
+        recorder.ondataavailable = (event) => {
+          if (event.data && event.data.size > 0) {
+            audioChunksRef.current.push(event.data);
+          }
+        };
+
+        mediaRecorderRef.current = recorder;
+        recorder.start(1000);
+      }
+    } catch {
+      // Si falla getUserMedia, ya se reportó permiso
+    }
+  }, []);
+
   // Limpiar intervalos y micrófono al desmontar
   useEffect(() => {
     return () => {
       isRunningRef.current = false;
       if (timerIntervalRef.current) {
         clearInterval(timerIntervalRef.current);
+      }
+      if (meterRafRef.current !== null) {
+        cancelAnimationFrame(meterRafRef.current);
+      }
+      if (meterAudioCtxRef.current) {
+        try {
+          void meterAudioCtxRef.current.close();
+        } catch {
+          // ignore
+        }
+      }
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((track) => track.stop());
       }
       if (recognitionRef.current) {
         try {
@@ -440,9 +702,10 @@ export default function HomePage() {
 
       baseTranscriptRef.current = initialText.trim();
       finalSpeechRef.current = "";
+      speechFatalErrorRef.current = false;
 
       const launch = () => {
-        if (!isRunningRef.current) return;
+        if (!isRunningRef.current || speechFatalErrorRef.current) return;
         const recognition = new SpeechRec();
         recognition.lang = speechLang;
         recognition.continuous = true;
@@ -478,9 +741,26 @@ export default function HomePage() {
         };
 
         recognition.onerror = (event: SpeechRecognitionErrorEventLike) => {
-          if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+          if (
+            event.error === "not-allowed" ||
+            event.error === "service-not-allowed"
+          ) {
+            speechFatalErrorRef.current = true;
+            setMicPermission("denied");
             setMicError(
-              "Permiso de micrófono denegado. Puedes escribir/editar directo o usar el guion de respaldo."
+              "Permiso de micrófono denegado. Habilítalo en el candado junto a la URL o usa el guion de respaldo."
+            );
+            setMicActive(false);
+          } else if (event.error === "audio-capture") {
+            speechFatalErrorRef.current = true;
+            setMicError(
+              "No se pudo acceder al micrófono (verifica que otra app no lo esté bloqueando)."
+            );
+            setMicActive(false);
+          } else if (event.error === "network") {
+            speechFatalErrorRef.current = true;
+            setMicError(
+              "Web Speech sin conexión en este navegador (común en Brave). Seguimos grabando audio para transcribir con Groq Whisper al detener."
             );
             setMicActive(false);
           } else if (event.error !== "no-speech" && event.error !== "aborted") {
@@ -489,8 +769,8 @@ export default function HomePage() {
         };
 
         recognition.onend = () => {
-          // Si sigue corriendo el cronómetro, reiniciar reconocimiento automáticamente
-          if (isRunningRef.current) {
+          // Si sigue corriendo el cronómetro y no hubo error fatal, reiniciar reconocimiento automáticamente
+          if (isRunningRef.current && !speechFatalErrorRef.current) {
             try {
               launch();
             } catch {
@@ -634,7 +914,7 @@ export default function HomePage() {
 
   // Detener intento (manual o por corte automático en 0.0s)
   const stopAttempt = useCallback(
-    (triggeredByCutoff: boolean) => {
+    async (triggeredByCutoff: boolean) => {
       isRunningRef.current = false;
       setIsRunning(false);
 
@@ -644,13 +924,14 @@ export default function HomePage() {
       }
 
       // Fusionar texto interino pendiente antes de apagar el reconocimiento
-      const combinedFinal = [transcriptRef.current, interimRef.current]
+      let combinedFinal = [transcriptRef.current, interimRef.current]
         .filter(Boolean)
         .join(" ")
         .replace(/\s+/g, " ")
         .trim();
 
       stopSpeechRecognition();
+      const recordedBlob = await stopAudioCapture();
 
       if (combinedFinal !== transcriptRef.current) {
         setTranscript(combinedFinal);
@@ -664,14 +945,52 @@ export default function HomePage() {
           : Math.max(1, elapsedSeconds);
 
       setElapsedSeconds(elapsed);
-      setRemainingSeconds(triggeredByCutoff ? 0 : Math.max(0, targetSeconds - elapsed));
+      setRemainingSeconds(
+        triggeredByCutoff ? 0 : Math.max(0, targetSeconds - elapsed)
+      );
       setWasCutOff(triggeredByCutoff);
 
       if (triggeredByCutoff) {
         playTone(220, 260, 2);
       }
 
-      const wordCount = combinedFinal.split(/\s+/).filter(Boolean).length;
+      let wordCount = combinedFinal.split(/\s+/).filter(Boolean).length;
+
+      // Respaldo universal: si Web Speech no capturó texto (Firefox/Brave/error red), usar Groq Whisper
+      if (wordCount < 5 && recordedBlob && recordedBlob.size > 2000) {
+        setIsTranscribingAudio(true);
+        try {
+          const ext = recordedBlob.type.includes("mp4") ? "m4a" : "webm";
+          const file = new File([recordedBlob], `pitch.${ext}`, {
+            type: recordedBlob.type || "audio/webm",
+          });
+          const formData = new FormData();
+          formData.append("audio", file);
+          formData.append("lang", speechLang);
+
+          const res = await fetch("/api/transcribe", {
+            method: "POST",
+            body: formData,
+          });
+          const data = (await res.json()) as { text?: string; error?: string };
+          if (res.ok && data.text) {
+            combinedFinal = data.text.trim();
+            setTranscript(combinedFinal);
+            transcriptRef.current = combinedFinal;
+            setMicError(null);
+            wordCount = combinedFinal.split(/\s+/).filter(Boolean).length;
+          } else if (data.error) {
+            setMicError(data.error);
+          }
+        } catch {
+          setMicError(
+            "No se pudo transcribir el audio de respaldo. Edita el texto o usa un guion de prueba."
+          );
+        } finally {
+          setIsTranscribingAudio(false);
+        }
+      }
+
       if (wordCount >= 5) {
         void runEvaluation({
           text: combinedFinal,
@@ -682,16 +1001,34 @@ export default function HomePage() {
         setEvalError(
           "Corte automático en 0.0s: no se capturó suficiente texto del micrófono. Edita el texto o carga un guion de prueba para evaluar."
         );
+      } else {
+        setEvalError(
+          "No se detectó suficiente voz (< 5 palabras). Verifica tu micrófono o escribe/carga un guion para evaluar."
+        );
       }
     },
-    [elapsedSeconds, playTone, runEvaluation, stopSpeechRecognition, targetSeconds]
+    [
+      elapsedSeconds,
+      playTone,
+      runEvaluation,
+      speechLang,
+      stopAudioCapture,
+      stopSpeechRecognition,
+      targetSeconds,
+    ]
   );
 
   // Iniciar intento contrarreloj
-  const startAttempt = useCallback(() => {
+  const startAttempt = useCallback(async () => {
     setEvalError(null);
     setEvalWarning(null);
     setWasCutOff(false);
+
+    // Garantizar permiso de micrófono antes de arrancar el reloj
+    if (micPermission !== "granted") {
+      await requestMicPermission();
+    }
+
     setElapsedSeconds(0);
     setRemainingSeconds(targetSeconds);
     beeped30Ref.current = false;
@@ -703,6 +1040,7 @@ export default function HomePage() {
 
     playTone(660, 120, 1);
     startSpeechRecognition(transcriptRef.current);
+    void startAudioCapture();
 
     if (timerIntervalRef.current) {
       clearInterval(timerIntervalRef.current);
@@ -726,10 +1064,18 @@ export default function HomePage() {
       }
 
       if (remaining <= 0) {
-        stopAttempt(true);
+        void stopAttempt(true);
       }
     }, 50);
-  }, [playTone, startSpeechRecognition, stopAttempt, targetSeconds]);
+  }, [
+    micPermission,
+    playTone,
+    requestMicPermission,
+    startAudioCapture,
+    startSpeechRecognition,
+    stopAttempt,
+    targetSeconds,
+  ]);
 
   // Reiniciar cámara sin borrar historial
   const resetChamber = useCallback(() => {
@@ -740,6 +1086,7 @@ export default function HomePage() {
       timerIntervalRef.current = null;
     }
     stopSpeechRecognition();
+    void stopAudioCapture();
     setElapsedSeconds(0);
     setRemainingSeconds(targetSeconds);
     setWasCutOff(false);
@@ -748,7 +1095,7 @@ export default function HomePage() {
     transcriptRef.current = "";
     interimRef.current = "";
     setEvalError(null);
-  }, [stopSpeechRecognition, targetSeconds]);
+  }, [stopAudioCapture, stopSpeechRecognition, targetSeconds]);
 
   // Nueva sesión limpia
   const handleNewSession = useCallback(async () => {
@@ -945,6 +1292,31 @@ export default function HomePage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {/* Badge / Botón de Permiso de Micrófono */}
+              {micPermission === "granted" ? (
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border bg-emerald-500/10 text-emerald-300 border-emerald-500/30">
+                  <Mic className="h-3.5 w-3.5" />
+                  <span>Micrófono listo</span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void requestMicPermission()}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                    micPermission === "denied"
+                      ? "bg-rose-500/15 text-rose-300 border-rose-500/40 hover:bg-rose-500/25"
+                      : "bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25 animate-pulse"
+                  }`}
+                >
+                  <MicOff className="h-3.5 w-3.5" />
+                  <span>
+                    {micPermission === "denied"
+                      ? "Micrófono bloqueado"
+                      : "Permitir micrófono"}
+                  </span>
+                </button>
+              )}
+
               {/* Badge Supabase Anonymous Auth */}
               <div
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${
@@ -1192,8 +1564,8 @@ export default function HomePage() {
               {!isRunning ? (
                 <button
                   type="button"
-                  onClick={startAttempt}
-                  disabled={isEvaluating}
+                  onClick={() => void startAttempt()}
+                  disabled={isEvaluating || isTranscribingAudio}
                   className="flex-1 min-w-[180px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold text-sm px-4 py-3 transition-colors disabled:opacity-50 cursor-pointer"
                 >
                   <Play className="h-4 w-4 fill-current" />
@@ -1202,7 +1574,7 @@ export default function HomePage() {
               ) : (
                 <button
                   type="button"
-                  onClick={() => stopAttempt(false)}
+                  onClick={() => void stopAttempt(false)}
                   className="flex-1 min-w-[180px] inline-flex items-center justify-center gap-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-bold text-sm px-4 py-3 transition-colors cursor-pointer"
                 >
                   <Square className="h-4 w-4 fill-current" />
@@ -1246,22 +1618,31 @@ export default function HomePage() {
           <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                {micActive ? (
+                {isTranscribingAudio ? (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-violet-300 animate-pulse">
+                    <Sparkles className="h-3.5 w-3.5 animate-spin" />
+                    Transcribiendo audio con Groq Whisper...
+                  </span>
+                ) : isRunning ? (
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
                     <span className="h-2 w-2 rounded-full bg-emerald-400 animate-ping" />
                     <Mic className="h-3.5 w-3.5" />
-                    Transcribiendo en vivo ({speechLang})
+                    {micActive
+                      ? `Escuchando en vivo (${speechLang})`
+                      : "Grabando audio (respaldo Whisper)"}
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400">
-                    {speechSupported ? (
-                      <Mic className="h-3.5 w-3.5 text-zinc-500" />
+                    {micPermission === "granted" ? (
+                      <Mic className="h-3.5 w-3.5 text-emerald-400" />
                     ) : (
                       <MicOff className="h-3.5 w-3.5 text-amber-400" />
                     )}
-                    {speechSupported
-                      ? "Transcripción en vivo (editable)"
-                      : "Web Speech no soportado — usa edición directa o respaldo"}
+                    {micPermission === "granted"
+                      ? speechSupported
+                        ? "Micrófono listo · Transcripción en vivo"
+                        : "Micrófono listo · Transcripción Groq Whisper"
+                      : "Activa el micrófono para transcribir tu voz"}
                   </span>
                 )}
               </div>
@@ -1270,6 +1651,41 @@ export default function HomePage() {
                 {liveTelemetry.wordCount} palabras
               </span>
             </div>
+
+            {/* Medidor de nivel de micrófono en vivo */}
+            {isRunning && (
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+                  Voz
+                </span>
+                <div className="flex-1 h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+                  <div
+                    style={{ width: `${Math.max(4, micLevel)}%` }}
+                    className={`h-full transition-all duration-75 ${
+                      micLevel > 12 ? "bg-emerald-400" : "bg-zinc-600"
+                    }`}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Banner 1-clic si falta permiso de micrófono */}
+            {micPermission !== "granted" && micPermission !== "checking" && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+                <span>
+                  {micPermission === "denied"
+                    ? "Permiso de micrófono bloqueado en el navegador."
+                    : "Necesitamos acceso a tu micrófono para transcribir tu pitch."}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void requestMicPermission()}
+                  className="px-2.5 py-1 rounded-md bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-[11px] transition-colors cursor-pointer"
+                >
+                  Activar micrófono
+                </button>
+              </div>
+            )}
 
             {micError && (
               <div className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-lg px-3 py-2">
