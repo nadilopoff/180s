@@ -260,89 +260,21 @@ function buildPrompts(params: {
   return { systemPrompt, userPrompt };
 }
 
-async function callLlmWithFallback(params: {
+async function callPrimaryGemini(params: {
   systemPrompt: string;
   userPrompt: string;
   wasCutOff: boolean;
 }): Promise<{ evaluation: EvaluationResult; warnings: string[] }> {
   const warnings: string[] = [];
 
-  const llmBaseUrl = process.env.LLM_BASE_URL;
-  const llmApiKey = process.env.LLM_API_KEY || "local-gb10";
-  const llmModel = process.env.LLM_MODEL || "qwen3:30b";
-
   const geminiApiKey = process.env.GEMINI_API_KEY;
   const geminiModel = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-
   const openaiApiKey = process.env.OPENAI_API_KEY;
   const fallbackModel = process.env.FALLBACK_LLM_MODEL || "gpt-4o-mini";
 
-  const hasGb10 = isRealValue(llmBaseUrl, ["IP_DE_TU_GB10"]);
   const hasGemini = isRealValue(geminiApiKey, ["AIza..."]);
   const hasOpenAi = isRealValue(openaiApiKey, ["sk-..."]);
-  let attemptedGb10 = false;
 
-  // 1. Opcional: nodo local GB10 solo si LLM_BASE_URL está configurada con una URL real
-  if (hasGb10 && llmBaseUrl) {
-    attemptedGb10 = true;
-    const gb10Client = new OpenAI({
-      baseURL: llmBaseUrl,
-      apiKey: llmApiKey,
-      timeout: 18000,
-      maxRetries: 0,
-    });
-
-    const tryGb10 = async (useJsonFormat: boolean) => {
-      const response = await gb10Client.chat.completions.create({
-        model: llmModel,
-        temperature: 0.25,
-        ...(useJsonFormat
-          ? { response_format: { type: "json_object" as const } }
-          : {}),
-        messages: [
-          { role: "system", content: params.systemPrompt },
-          { role: "user", content: params.userPrompt },
-        ],
-      });
-
-      const content = response.choices[0]?.message?.content;
-      if (!content) {
-        throw new Error("GB10 devolvió contenido vacío.");
-      }
-      const parsed = extractJsonFromLlm(content);
-      return normalizeEvaluation(parsed, `${llmModel} (GB10)`, params.wasCutOff);
-    };
-
-    try {
-      const evaluation = await tryGb10(true);
-      return { evaluation, warnings };
-    } catch (firstErr) {
-      const status =
-        typeof firstErr === "object" && firstErr !== null && "status" in firstErr
-          ? Number((firstErr as { status?: number }).status)
-          : 0;
-
-      // Algunos servidores locales rechazan response_format con 400; reintentamos 1 vez sin response_format
-      if (status === 400) {
-        try {
-          const evaluation = await tryGb10(false);
-          return { evaluation, warnings };
-        } catch (secondErr) {
-          warnings.push(
-            `GB10 falló (${secondErr instanceof Error ? secondErr.message : "error"}); usando fallback cloud.`
-          );
-        }
-      } else {
-        warnings.push(
-          `GB10 no respondió a tiempo o devolvió error (${
-            firstErr instanceof Error ? firstErr.message : "timeout"
-          }); activando fallback cloud.`
-        );
-      }
-    }
-  }
-
-  // 2. Gemini API (motor cloud gratuito principal via endpoint OpenAI-compatible)
   if (hasGemini && geminiApiKey) {
     const geminiClient = new OpenAI({
       baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
@@ -366,18 +298,14 @@ async function callLlmWithFallback(params: {
       throw new Error("Gemini devolvió contenido vacío.");
     }
     const parsed = extractJsonFromLlm(content);
-    const modelLabel = attemptedGb10
-      ? `${geminiModel} (fallback)`
-      : `${geminiModel} (Gemini)`;
     const evaluation = normalizeEvaluation(
       parsed,
-      modelLabel,
+      `${geminiModel} (Gemini)`,
       params.wasCutOff
     );
     return { evaluation, warnings };
   }
 
-  // 3. Fallback opcional a OpenAI Cloud si estuviera configurado
   if (hasOpenAi && openaiApiKey) {
     const cloudClient = new OpenAI({
       apiKey: openaiApiKey,
@@ -397,22 +325,19 @@ async function callLlmWithFallback(params: {
 
     const content = response.choices[0]?.message?.content;
     if (!content) {
-      throw new Error("El modelo de OpenAI devolvió contenido vacío.");
+      throw new Error("El modelo devolvió contenido vacío.");
     }
     const parsed = extractJsonFromLlm(content);
-    const modelLabel = attemptedGb10
-      ? `${fallbackModel} (fallback)`
-      : `${fallbackModel} (OpenAI)`;
     const evaluation = normalizeEvaluation(
       parsed,
-      modelLabel,
+      `${fallbackModel} (OpenAI)`,
       params.wasCutOff
     );
     return { evaluation, warnings };
   }
 
   throw new Error(
-    "No hay proveedor LLM configurado. Configura GEMINI_API_KEY en .env.local."
+    "Configura GEMINI_API_KEY en .env.local para evaluar el pitch."
   );
 }
 
@@ -422,7 +347,6 @@ function inferPrimaryProvider(modelUsed: string): {
 } {
   const lower = modelUsed.toLowerCase();
   const cleanModel = modelUsed.replace(/\s*\([^)]*\)\s*$/, "").trim();
-  if (lower.includes("gb10")) return { provider: "GB10", model: cleanModel };
   if (lower.includes("openai")) return { provider: "OpenAI", model: cleanModel };
   return { provider: "Gemini", model: cleanModel || "gemini-3.5-flash-lite" };
 }
@@ -430,30 +354,27 @@ function inferPrimaryProvider(modelUsed: string): {
 async function runSpecialistJudge(params: {
   role: "Juez Técnico" | "Sponsor Supabase";
   focusInstructions: string;
-  preferGroqModel: string;
   userPrompt: string;
   wasCutOff: boolean;
 }): Promise<PanelJudgeVerdict> {
   const judgeStart = Date.now();
-  const groqApiKey = process.env.GROQ_API_KEY;
   const geminiApiKey = process.env.GEMINI_API_KEY;
   const geminiModel = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const openaiApiKey = process.env.OPENAI_API_KEY;
   const fallbackModel = process.env.FALLBACK_LLM_MODEL || "gpt-4o-mini";
 
-  const hasGroq = isRealValue(groqApiKey, ["gsk_..."]);
   const hasGemini = isRealValue(geminiApiKey, ["AIza..."]);
   const hasOpenAi = isRealValue(openaiApiKey, ["sk-..."]);
 
   const systemPrompt = [
-    `Eres "${params.role}" en un panel exigente de hackatón / Demo Day.`,
+    `Eres "${params.role}" en un panel exigente de hackatón.`,
     params.focusInstructions,
     "Devuelve ÚNICAMENTE un objeto JSON válido en español (sin markdown ni <think>) con este esquema exacto:",
     `{
   "score": number (entero 0-100, sé exigente e independiente),
-  "verdict": "Veredicto directo de 1 frase (máx 160 caracteres)",
-  "strongest_point": "Lo mejor detectado desde tu rol (máx 110 caracteres)",
-  "biggest_risk": "El mayor riesgo o debilidad desde tu rol (máx 110 caracteres)"
+  "verdict": "Veredicto directo de 1 frase (máx 150 caracteres)",
+  "strongest_point": "Lo mejor detectado desde tu rol (máx 100 caracteres)",
+  "biggest_risk": "El mayor riesgo o debilidad desde tu rol (máx 100 caracteres)"
 }`,
   ].join("\n");
 
@@ -482,31 +403,17 @@ async function runSpecialistJudge(params: {
       model,
       score: clampScore(parsed.score, params.wasCutOff ? 60 : 74),
       verdict: String(
-        parsed.verdict ?? "Evalúa recortar la intro para demostrar profundidad antes."
+        parsed.verdict ?? "Recorta la introducción para llegar antes a la demo."
       ).trim(),
       strongest_point: String(
-        parsed.strongest_point ?? "Enfoque claro en un problema real de hackatón."
+        parsed.strongest_point ?? "Enfoque claro en un problema concreto."
       ).trim(),
       biggest_risk: String(
-        parsed.biggest_risk ?? "Falta evidencia más concreta durante la demo en vivo."
+        parsed.biggest_risk ?? "Falta evidencia más específica en la demo."
       ).trim(),
       latency_ms: Date.now() - judgeStart,
     };
   };
-
-  if (hasGroq && groqApiKey) {
-    try {
-      const groqClient = new OpenAI({
-        baseURL: "https://api.groq.com/openai/v1",
-        apiKey: groqApiKey,
-        timeout: 15000,
-        maxRetries: 0,
-      });
-      return await runOnProvider(groqClient, params.preferGroqModel, "Groq");
-    } catch {
-      // Si Groq falla o da rate-limit, cae de forma silenciosa a Gemini/OpenAI
-    }
-  }
 
   if (hasGemini && geminiApiKey) {
     const geminiClient = new OpenAI({
@@ -646,7 +553,7 @@ export async function POST(request: Request) {
       warnings.push("Supabase no configurado aún; evaluación sin pgvector ni persistencia.");
     }
 
-    // 3. Evaluación en paralelo: Panel de 3 Jurados Multi-Modelo (YC/Producto + Técnico + Sponsor Supabase)
+    // 3. Evaluación en paralelo con Gemini (3 jurados independientes: Producto, Técnico y Sponsor Supabase)
     const { systemPrompt, userPrompt } = buildPrompts({
       transcript,
       durationSeconds,
@@ -661,13 +568,10 @@ export async function POST(request: Request) {
     });
 
     const primaryStart = Date.now();
-    const groqTechModel = process.env.GROQ_TECH_MODEL || "llama-3.3-70b-versatile";
-    const groqSupabaseModel =
-      process.env.GROQ_SUPABASE_MODEL || "llama-3.1-8b-instant";
 
     const [primaryResult, techResult, supabaseResult] =
       await Promise.allSettled([
-        callLlmWithFallback({
+        callPrimaryGemini({
           systemPrompt,
           userPrompt,
           wasCutOff,
@@ -678,16 +582,14 @@ export async function POST(request: Request) {
         runSpecialistJudge({
           role: "Juez Técnico",
           focusInstructions:
-            "Evalúa estrictamente arquitectura, credibilidad de la demo en vivo, latencia, manejo de errores/fallbacks y si lo construido tiene profundidad técnica real más allá de un wrapper.",
-          preferGroqModel: groqTechModel,
+            "Evalúa estrictamente arquitectura, credibilidad de la demo en vivo, latencia y si lo construido tiene profundidad técnica real.",
           userPrompt,
           wasCutOff,
         }),
         runSpecialistJudge({
           role: "Sponsor Supabase",
           focusInstructions:
-            "Evalúa estrictamente si el proyecto aprovecha Supabase de forma genuina (pgvector, RPC, Anonymous Auth, Row Level Security, Postgres) como núcleo del producto y no como un CRUD superficial.",
-          preferGroqModel: groqSupabaseModel,
+            "Evalúa estrictamente si el proyecto aprovecha Supabase de forma genuina (pgvector, RPC, Anonymous Auth, Row Level Security, Postgres) como núcleo del producto.",
           userPrompt,
           wasCutOff,
         }),
@@ -712,7 +614,7 @@ export async function POST(request: Request) {
     const firstUncovered = llmEval.rubric_checks.find((c) => !c.covered);
 
     const primaryJudgeVerdict: PanelJudgeVerdict = {
-      role: "Juez YC / Producto",
+      role: "Juez Producto",
       provider: primaryProvider,
       model: primaryModel,
       score: llmEval.calibrated_score,
@@ -730,14 +632,10 @@ export async function POST(request: Request) {
 
     if (techResult.status === "fulfilled") {
       panelJudges.push(techResult.value);
-    } else {
-      warnings.push("Juez Técnico omitido en este intento por timeout/límite.");
     }
 
     if (supabaseResult.status === "fulfilled") {
       panelJudges.push(supabaseResult.value);
-    } else {
-      warnings.push("Sponsor Supabase omitido en este intento por timeout/límite.");
     }
 
     const scores = panelJudges.map((j) => j.score);
@@ -747,14 +645,9 @@ export async function POST(request: Request) {
     const scoreSpread =
       scores.length > 1 ? Math.max(...scores) - Math.min(...scores) : 0;
 
-    const uniqueProviders = Array.from(
-      new Set(panelJudges.map((j) => j.provider))
-    );
     const panelModelLabel =
       panelJudges.length > 1
-        ? uniqueProviders.length > 1
-          ? `Jurado ${panelJudges.length}x (${uniqueProviders.join(" + ")})`
-          : `Jurado ${panelJudges.length}x (${primaryModel})`
+        ? `${primaryModel} · ${panelJudges.length} jurados`
         : llmEval.model_used;
 
     const latencyMs = Date.now() - startedAt;

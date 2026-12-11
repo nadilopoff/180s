@@ -1,10 +1,10 @@
 @import "tailwindcss";
 
 :root {
-  --background: #09090b;
-  --foreground: #f4f4f5;
-  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-mono: "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, SFMono-Regular, Menlo, monospace;
+  --background: #fbfbfa;
+  --foreground: #111111;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", "Segoe UI", sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
 }
 
 @theme inline {
@@ -20,26 +20,7 @@ body {
   font-family: var(--font-sans);
 }
 
-/* Scrollbars sutiles en modo oscuro */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #27272a #09090b;
-}
-
-*::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-*::-webkit-scrollbar-track {
-  background: #09090b;
-}
-
-*::-webkit-scrollbar-thumb {
-  background-color: #27272a;
-  border-radius: 9999px;
-}
-
-*::-webkit-scrollbar-thumb:hover {
-  background-color: #3f3f46;
+  scrollbar-color: #d4d4d8 transparent;
 }

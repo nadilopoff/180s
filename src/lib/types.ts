@@ -37,8 +37,8 @@ export interface JudgeQuestion {
 }
 
 export interface PanelJudgeVerdict {
-  role: "Juez YC / Producto" | "Juez Técnico" | "Sponsor Supabase";
-  provider: "Gemini" | "Groq" | "OpenAI" | "GB10";
+  role: "Juez Producto" | "Juez Técnico" | "Sponsor Supabase";
+  provider: "Gemini" | "OpenAI";
   model: string;
   score: number;
   verdict: string;
@@ -199,18 +199,18 @@ export const PITCH_PHASES: PitchPhase[] = [
 
 export const DEMO_SCRIPTS = {
   weakAttempt: {
-    label: "Guion flojo (Intento 1 — Cortado)",
+    label: "Ejemplo 1 (cortado en 0s)",
     durationSeconds: 180,
     wasCutOff: true,
     transcript:
-      "Hola a todos, eh, muchas gracias por la invitación, estamos súper contentos de estar aquí hoy en la hackatón. Bueno, este, les cuento un poco primero sobre nuestra motivación y por qué decidimos hacer esto. O sea, cuando uno va a una hackatón, tipo, siempre pasa que construye cosas súper bacanes, pero digamos que al final el pitch sale medio desordenado. Eh, entonces pensamos que sería buena idea hacer una herramienta con inteligencia artificial para practicar presentaciones. Bueno, primero quiero explicar la historia del problema: en muchas universidades y aceleradoras la gente se pone nerviosa, o sea, habla muy rápido o se pasa del tiempo, y nosotros probamos subir audios a ChatGPT pero digamos que no te da tanta presión. Este, les voy a mostrar rápido la pantalla aunque todavía estamos ajustando una parte, aquí arriba puedes elegir el tiempo y escribir tu pitch, y por detrás tenemos un servidor y una base de datos que guarda los intentos y usa un modelo grande de lenguaje para darte consejos y preguntas. Eh, también nos gustaría agregar muchas cosas más en el futuro como análisis de video, postura corporal, integración con diapositivas y...",
+      "Hola a todos, eh, muchas gracias por el espacio, estamos muy contentos de estar aquí hoy. Bueno, este, primero les cuento un poco la motivación detrás del proyecto. O sea, cuando uno va a una hackatón, tipo, pasa que construye algo bueno pero digamos que al final el pitch sale desordenado. Eh, entonces hicimos una app para practicar presentaciones antes de subir al escenario. Primero quiero dar un poco de contexto: mucha gente habla muy rápido o se queda sin tiempo, y subir un audio a un chat normal no te da la presión real. Este, ahora les muestro la pantalla donde eliges el tiempo, escribes o dictas tu texto, y al final un modelo te da consejos y preguntas. También a futuro queremos agregar análisis de cámara, diapositivas y...",
   },
   strongAttempt: {
-    label: "Guion afinado (Intento 2 — Ganador)",
-    durationSeconds: 158,
+    label: "Ejemplo 2 (afinado)",
+    durationSeconds: 152,
     wasCutOff: false,
     transcript:
-      "El 70% de los equipos en una hackatón pierde puntos no por el código, sino porque les cortan el micrófono antes de terminar la demo. Construimos 180s: una cámara de presión contrarreloj que entrena tu pitch bajo corte real y lo calibra contra pitches ganadores de Platanus, Supabase Hackathons y YC. Vamos directo a la demo en vivo. Aquí selecciono el preset Supabase 90m Hackathon en 180 segundos e inicio el intento: el cronómetro corre con fases en vivo —Hook, Demo, Arquitectura y Cierre— mientras Web Speech transcribe en tiempo real y mide palabras por minuto y muletillas. Si llegas a cero, corta el micrófono de verdad y evalúa qué quedó afuera. Al detener, el backend envía tu transcripción a Supabase pgvector mediante la RPC match_benchmark_pitches para recuperar los pitches históricos más parecidos y dispara un jurado multi-modelo en paralelo (Producto, Técnico y Sponsor Supabase) para evitar sesgos de una sola IA. Cada intento se guarda en Postgres con Supabase Anonymous Auth y Row Level Security para medir tu delta real entre el Intento 1 y el Intento 2: aquí vemos cómo pasamos de 61 a 89 puntos bajando muletillas y entrando a la demo en 18 segundos. Con 180s practicas bajo la presión real del escenario y llegas con datos, no suposiciones. Muchas gracias.",
+      "La mayoría de los equipos en una hackatón pierde puntos porque se queda sin tiempo antes de terminar la demo. Construimos 180s: una cámara de práctica contrarreloj que corta el micrófono en cero y calibra tu pitch contra ganadores reales de Platanus, Supabase y YC. Vamos directo a la demo. Elijo 180 segundos, activo el dictado en vivo y la barra marca cada bloque: Hook, Demo, Arquitectura y Cierre. Al detener, el servidor vectoriza mi transcripción con Gemini Embeddings, consulta Supabase pgvector mediante la RPC match_benchmark_pitches y evalúa con tres jurados independientes en Gemini 3.5 Flash: Producto, Técnico y Sponsor Supabase. Cada intento se guarda en Postgres con Supabase Anonymous Auth y Row Level Security para medir el delta entre intentos: pasamos de 58 a 88 puntos bajando muletillas y entrando a la demo antes del segundo 20. Con 180s practicas bajo el reloj real y subes al escenario con datos. Muchas gracias.",
   },
 } as const;
 

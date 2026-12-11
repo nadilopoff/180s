@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "180s — Cámara de Presión para Pitches",
+  title: "180s — Entrena tu pitch",
   description:
-    "Entrenamiento contrarreloj con corte real, calibración Supabase pgvector y jurado IA multi-modelo.",
+    "Cronómetro estricto con corte en 0.0s, transcripción en vivo y calibración con Supabase pgvector y Gemini.",
 };
 
 export default function RootLayout({
@@ -13,8 +13,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="es" className="dark h-full antialiased">
-      <body className="min-h-full bg-zinc-950 text-zinc-100 font-sans selection:bg-emerald-500/30 selection:text-emerald-200">
+    <html lang="es" className="h-full antialiased">
+      <body className="min-h-full bg-[#FBFBFA] text-[#111111] font-sans selection:bg-[#111111] selection:text-white">
         {children}
       </body>
     </html>

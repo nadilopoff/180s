@@ -1,51 +1,35 @@
-# 180s — Cámara de Presión para Pitches de Hackatón
+# 180s
 
-**Entrena tu pitch bajo el reloj real antes de subir al escenario.**  
-Construido en vivo para **Supabase Builder Day Santiago**.
+Entrenador contrarreloj para pitches de hackatón y demo day.  
+Construido para **Supabase Builder Day Santiago**.
 
-- **App en vivo (Vercel):** [https://180s.vercel.app](https://180s.vercel.app)
+- **App en vivo:** [https://180s.vercel.app](https://180s.vercel.app)
 - **Video preview:** [https://180s.vercel.app/demo.mp4](https://180s.vercel.app/demo.mp4) (`./public/demo.mp4`)
 
----
+## Qué hace
 
-## Por qué existe 180s
+- **Cronómetro estricto con corte en `0.0s`:** `90s`, `120s` o `180s` con bloques de ritmo en vivo (*Hook · Demo · Supabase · Cierre*).
+- **Transcripción en vivo + audio Gemini:** dictado en tiempo real con visualización de onda (`Waveform`) y respaldo de transcripción multimodal directa con **Gemini 3.5 Flash**.
+- **Calibración con Supabase `pgvector`:** compara cada intento contra pitches históricos de Platanus Hack, Supabase Hackathons y YC 60s mediante índice HNSW y la RPC `match_benchmark_pitches`.
+- **Evaluación en paralelo con Gemini 3.5 Flash:** 3 perspectivas independientes (*Producto*, *Técnico* y *Sponsor Supabase*), puntaje de consenso, checklist de rúbrica, hook sugerido de 15s y preguntas de jurado.
+- **Historial por sesión con Anonymous Auth + RLS:** sin registro; cada intento queda aislado por `auth.uid()` en Postgres para medir el delta `Intento 1 → Intento N`.
 
-En una hackatón pasas horas construyendo algo increíble y luego te cortan el micrófono a los 3 minutos antes de terminar la demo. Subir un audio a un chat genérico no replica la presión del escenario ni sabe cómo pitchean los equipos que ganan.
+## Stack
 
-**180s** combina presión real + calibración con datos históricos en Supabase:
+- Next.js 16 App Router, React 19, TypeScript, Tailwind CSS v4
+- Supabase Postgres, `pgvector` (HNSW), Anonymous Auth, Row Level Security
+- Gemini API (`gemini-3.5-flash-lite` para evaluación y audio, `gemini-embedding-001` a `1536d`)
+- Componentes UI adaptados de [21st.dev](https://21st.dev): `Waveform` y `SegmentedControl`
 
-1. **Corte automático real en `000.0s`:** selector de `90s` / `120s` / `180s`, alertas sonoras (`30s`, `10s`, corte) y barra de 4 fases en vivo (**Hook → Demo → Arquitectura / Supabase → Cierre**).
-2. **Transcripción confiable en cualquier navegador:** permiso proactivo de micrófono, medidor de volumen en vivo, **Web Speech API** (`ES` / `EN`) y respaldo automático con **Groq Whisper (`whisper-large-v3-turbo`)**, además de guiones de prueba en 1 clic.
-3. **Calibración contra ganadores vía Supabase `pgvector`:** cada intento se vectoriza (`1536d`) y consulta la RPC `match_benchmark_pitches` sobre un índice **HNSW** con pitches reales de **Platanus Hack**, **Supabase Launch Week Hackathons** y **YC 60s**.
-4. **Panel de Jurado Multi-Modelo en paralelo:** 3 jurados independientes (**Juez YC / Producto**, **Juez Técnico** y **Sponsor Supabase**) que entregan puntaje de consenso, nivel de acuerdo (`±pts`), checklist de rúbrica, análisis de corte, reescritura de hook en 15s y preguntas de Q&A.
-5. **Progreso medible con Anonymous Auth + RLS:** cero fricción de registro — cada sesión queda aislada por `auth.uid()` en Postgres para comparar tu delta `Intento 1 → Intento N`.
-
----
-
-## Stack Técnico
-
-- **Frontend:** Next.js 16 App Router, React 19, TypeScript, Tailwind CSS v4, Lucide Icons
-- **Base de datos & Auth:** Supabase Postgres, `pgvector` (HNSW), RPC `match_benchmark_pitches`, Anonymous Auth + Row Level Security (RLS)
-- **IA & Audio:** Gemini API (`gemini-3.5-flash-lite` + `gemini-embedding-001` a `1536d`) + Groq opcional (`llama-3.3-70b-versatile`, `llama-3.1-8b-instant`, `whisper-large-v3-turbo`)
-
----
-
-## Correr en local
+## Desarrollo local
 
 ```bash
 npm install
 cp .env.example .env.local
-# Rellena NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY y GEMINI_API_KEY
-# (Opcional: agrega GROQ_API_KEY para activar Llama 3.3 70B + Llama 3.1 8B + Whisper)
+# Completa las variables de Supabase y GEMINI_API_KEY
 ```
 
-1. En el Dashboard de Supabase habilita **Authentication → Providers → Anonymous Sign-Ins**.
+1. Habilita **Anonymous Sign-Ins** en Supabase (`Authentication → Providers`).
 2. Ejecuta `supabase/migrations/001_init.sql` en el **SQL Editor**.
-3. Siembra los benchmarks históricos en `pgvector`:
-   ```bash
-   node scripts/seed-benchmarks.mjs
-   ```
-4. Inicia el servidor:
-   ```bash
-   npm run dev
-   ```
+3. Ejecuta `node scripts/seed-benchmarks.mjs`.
+4. Inicia con `npm run dev`.
