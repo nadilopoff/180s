@@ -4,7 +4,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "180s — Entrena tu pitch",
   description:
-    "Cronómetro estricto con corte en 0.0s, transcripción en vivo y calibración con Supabase pgvector y Gemini.",
+    "Cronómetro estricto con corte en 00:00.0, transcripción en vivo y calibración contra ganadores con Supabase pgvector y Gemini.",
 };
 
 export default function RootLayout({
@@ -13,8 +13,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="es" className="h-full antialiased">
-      <body className="min-h-full bg-[#FBFBFA] text-[#111111] font-sans selection:bg-[#111111] selection:text-white">
+    <html lang="es" className="dark h-full antialiased">
+      <body className="min-h-full bg-black text-[#F5F5F7] font-sans selection:bg-emerald-500/30 selection:text-emerald-200">
         {children}
       </body>
     </html>

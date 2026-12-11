@@ -16,6 +16,7 @@ interface SegmentedControlProps<T extends string | number> {
   value: T;
   onChange: (value: T) => void;
   disabled?: boolean;
+  variant?: "light" | "dark";
   className?: string;
 }
 
@@ -24,6 +25,7 @@ export function SegmentedControl<T extends string | number>({
   value,
   onChange,
   disabled = false,
+  variant = "dark",
   className,
 }: SegmentedControlProps<T>) {
   const containerRef = React.useRef<HTMLDivElement>(null);
@@ -70,14 +72,19 @@ export function SegmentedControl<T extends string | number>({
     }
   };
 
+  const isDark = variant === "dark";
+
   return (
     <div
       ref={containerRef}
       role="radiogroup"
       onKeyDown={handleKeyDown}
       className={cn(
-        "relative inline-flex items-center rounded-[11px] bg-[#F2F2F7] p-[3px] select-none",
-        disabled && "opacity-60 pointer-events-none",
+        "relative inline-flex items-center rounded-[11px] p-[3px] select-none",
+        isDark
+          ? "bg-white/[0.06] border border-white/[0.08]"
+          : "bg-[#F2F2F7]",
+        disabled && "opacity-55 pointer-events-none",
         className
       )}
     >
@@ -90,7 +97,12 @@ export function SegmentedControl<T extends string | number>({
           transition:
             "left 260ms cubic-bezier(0.2, 0, 0, 1), width 220ms cubic-bezier(0.4, 0, 0.2, 1)",
         }}
-        className="pointer-events-none absolute top-[3px] h-[calc(100%-6px)] rounded-[8px] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.06),0_0_0_1px_rgba(0,0,0,0.04)]"
+        className={cn(
+          "pointer-events-none absolute top-[3px] h-[calc(100%-6px)] rounded-[8px]",
+          isDark
+            ? "bg-[#232329] shadow-[0_1px_6px_rgba(0,0,0,0.5),0_0_0_1px_rgba(255,255,255,0.09)]"
+            : "bg-white shadow-[0_1px_2px_rgba(0,0,0,0.06),0_0_0_1px_rgba(0,0,0,0.04)]"
+        )}
       />
       {options.map((opt) => {
         const selected = opt.value === value;
@@ -107,10 +119,14 @@ export function SegmentedControl<T extends string | number>({
             }}
             onClick={() => onChange(opt.value)}
             className={cn(
-              "relative z-10 flex-1 whitespace-nowrap rounded-[8px] px-3 py-1 text-[13px] transition-colors cursor-pointer",
-              selected
-                ? "font-medium text-[#111111]"
-                : "font-normal text-[#6E6E73] hover:text-[#111111]"
+              "relative z-10 flex-1 whitespace-nowrap rounded-[8px] px-3 py-1 text-[12px] transition-colors cursor-pointer",
+              isDark
+                ? selected
+                  ? "font-medium text-white"
+                  : "font-normal text-zinc-400 hover:text-zinc-200"
+                : selected
+                  ? "font-medium text-[#111111]"
+                  : "font-normal text-[#6E6E73] hover:text-[#111111]"
             )}
           >
             {opt.label}

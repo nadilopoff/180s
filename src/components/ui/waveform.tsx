@@ -15,6 +15,7 @@ export interface WaveformProps
   active?: boolean;
   barWidth?: number;
   gap?: number;
+  idleColor?: string;
   label?: string;
 }
 
@@ -107,6 +108,7 @@ export function Waveform({
   active = false,
   barWidth,
   gap = 2.5,
+  idleColor = "rgba(255,255,255,0.18)",
   label,
   className,
   ...props
@@ -114,8 +116,16 @@ export function Waveform({
   const bar = barWidth ?? (variant === "line" ? 1.5 : 2.5);
   const step = variant === "line" ? Math.max(10, bar + gap) : bar + gap;
 
-  const propsRef = React.useRef({ variant, level, active, bar, gap, step });
-  propsRef.current = { variant, level, active, bar, gap, step };
+  const propsRef = React.useRef({
+    variant,
+    level,
+    active,
+    bar,
+    gap,
+    step,
+    idleColor,
+  });
+  propsRef.current = { variant, level, active, bar, gap, step, idleColor };
 
   const stateRef = React.useRef({
     canvas: null as HTMLCanvasElement | null,
@@ -164,8 +174,8 @@ export function Waveform({
       st.history = [];
       st.hold = 0;
       st.since = 0;
-      ctx.fillStyle = "#D1D1D6";
-      ctx.strokeStyle = "#D1D1D6";
+      ctx.fillStyle = p.idleColor;
+      ctx.strokeStyle = p.idleColor;
       const resting = new Array<number>(count).fill(0);
       if (p.variant === "line") {
         drawLine(ctx, resting, 0, p.step, height, p.bar);
